@@ -1,3 +1,4 @@
+# ASIGU model for ship trajectory prediction This repository contains the ASIGU model described in the manuscript.
 import os
 import torch
 import torch.nn as nn
@@ -45,7 +46,8 @@ with open(test_coords_file, 'w', newline='') as f:
     writer.writerow(['index', 'true_lon', 'true_lat', 'pred_lon', 'pred_lat'])
 
 # Data loading and preprocessing
-datasets = pd.read_csv( r"C:/Users/tyzdd/Desktop/chazhi.csv", encoding='ISO-8859-1', dtype=np.float64)
+# ========== 修改：使用相对路径，github仓库读取本地csv ==========
+datasets = pd.read_csv("chazhi.csv", encoding='ISO-8859-1', dtype=np.float64)
 selected_columns = ['LON', 'LAT', 'COG', 'Heading']
 for col in datasets.columns:
     if datasets[col].dtype == 'object':
@@ -74,6 +76,7 @@ def create_datasets(datasets, N):
 class QueryKeyLSTMCell(nn.Module):
     def __init__(self, input_size, hidden_size):
         super().__init__()
+        self.hidden_size = hidden_size
         self.hidden_size = hidden_size
         self.register_buffer('scale', torch.tensor(hidden_size**0.5))
         
@@ -158,13 +161,30 @@ def train_model(datasets, N, input_size, hidden_size, num_layers, output_size,
     start_time = time.time()
     
     X, y = create_datasets(datasets, N)
-    X_train, X_test, y_train, y_test = train_test_split(
-        X.cpu().numpy(), y.cpu().numpy(), test_size=0.2, random_state=42
-    )
-    X_train = torch.Tensor(X_train).to(device).view(-1, N, input_size)
-    X_test = torch.Tensor(X_test).to(device).view(-1, N, input_size)
-    y_train = torch.Tensor(y_train).to(device)
-    y_test = torch.Tensor(y_test).to(device)
+
+    # ==============================================
+    # Official split (Manuscript): Chronological split, NO shuffle, avoid temporal leakage
+    # ==============================================
+    total_samples = X.shape[0]
+    train_size = int(0.8 * total_samples)
+    # Time order split
+    X_train = X[:train_size, :, :]
+    X_test  = X[train_size:, :, :]
+    y_train = y[:train_size, :]
+    y_test  = y[train_size:, :]
+
+    # ==============================================
+    # Optional Demo Split (COMMENTED OUT)
+    # ONLY for quick debugging on this small uploaded subset in GitHub.
+    # THIS RANDOM SPLIT WAS NOT USED FOR THE EXPERIMENTS IN THE MANUSCRIPT.
+    # ==============================================
+    # X_train_np, X_test_np, y_train_np, y_test_np = train_test_split(
+    #     X.cpu().numpy(), y.cpu().numpy(), test_size=0.2, random_state=42
+    # )
+    # X_train = torch.Tensor(X_train_np).to(device).view(-1, N, input_size)
+    # X_test = torch.Tensor(X_test_np).to(device).view(-1, N, input_size)
+    # y_train = torch.Tensor(y_train_np).to(device)
+    # y_test = torch.Tensor(y_test_np).to(device)
 
     model = ASIGU_Predictor(input_size, hidden_size, num_layers, output_size).to(device)
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
@@ -174,6 +194,7 @@ def train_model(datasets, N, input_size, hidden_size, num_layers, output_size,
     for epoch in range(n_epochs):
         model.train()
         epoch_loss = 0
+        # DataLoader shuffle=True: shuffle windowed samples, NOT original trajectory time order, safe for temporal task
         for X_batch, y_batch in data.DataLoader(
             data.TensorDataset(X_train, y_train), batch_size=batch_size, shuffle=True
         ):
@@ -289,7 +310,7 @@ if __name__ == "__main__":
     config = {
         'input_size': 4,
         'hidden_size': 64,
-        'num_layers': 3,
+        'num_layers': 2,
         'output_size': 4,
         'learning_rate': 0.001,
         'N': 3,
